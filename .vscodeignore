@@ -21,7 +21,6 @@ node_modules
 !node_modules/@isaacs/nonrecursive-glob-match/**
 !node_modules/@protobufjs/**
 !node_modules/@smithy/**
-!node_modules/@stablelib/**
 !node_modules/@types/node/**
 !node_modules/@types/retry/**
 !node_modules/@vscode/**
@@ -38,7 +37,6 @@ node_modules
 !node_modules/diff/**
 !node_modules/ecdsa-sig-formatter/**
 !node_modules/extend/**
-!node_modules/fast-sha256/**
 !node_modules/fetch-blob/**
 !node_modules/formdata-polyfill/**
 !node_modules/gaxios/**

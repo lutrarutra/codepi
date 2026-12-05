@@ -802,7 +802,7 @@ type BashRenderState = {
 
 type BashResultRenderState = {
 	cachedWidth: number | undefined;
-	cachedLines: string[] | undefined;
+	cachedLines: readonly string[] | undefined;
 	cachedSkipped: number | undefined;
 };
 

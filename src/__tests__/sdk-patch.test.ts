@@ -11,7 +11,7 @@ const CORE_DIR = path.resolve(
 	"node_modules/@earendil-works/pi-coding-agent/dist/core",
 );
 
-describe("SDK host-integration patch (1.5.2)", () => {
+describe("SDK host-integration patch (1.8.0)", () => {
 	it("threads options.terminal into createInteractiveTui", () => {
 		const js = fs.readFileSync(
 			path.join(DIST_DIR, "interactive-mode.js"),
@@ -41,7 +41,7 @@ describe("SDK host-integration patch (1.5.2)", () => {
 		);
 	});
 
-	describe("SDK baseToolsOverride exposure patch (1.5.2)", () => {
+	describe("SDK baseToolsOverride exposure patch (1.8.0)", () => {
 		it("passes baseToolsOverride through createAgentSession", () => {
 			const js = fs.readFileSync(path.join(CORE_DIR, "sdk.js"), "utf8");
 			expect(js).toMatch(/baseToolsOverride: options\.baseToolsOverride/);
@@ -63,7 +63,7 @@ describe("SDK host-integration patch (1.5.2)", () => {
 			expect(dts).toMatch(/baseToolsOverride\?: Record<string, Tool>/);
 		});
 		it("imports the Tool type used by the option", () => {
-			// 1.5.2 re-exports Tool from its package root but does not bind it
+			// 1.8.0 re-exports Tool from its package root but does not bind it
 			// locally in sdk.d.ts, so the patch must add the import itself
 			// (skipLibCheck would hide the dangling reference — assert the import
 			// explicitly).
@@ -101,7 +101,7 @@ describe("SDK host-integration patch (1.5.2)", () => {
 	});
 });
 
-describe("SDK patch scope (1.5.2)", () => {
+describe("SDK patch scope (1.8.0)", () => {
 	// The patch exists only for what upstream still lacks: the baseToolsOverride
 	// exposure, the prompt-metadata/renderer pass-through, the CJS `require`
 	// export condition, the host clipboard hook, and startup hints that skip
@@ -118,7 +118,7 @@ describe("SDK patch scope (1.5.2)", () => {
 
 	it("ships exactly one patch, for the pinned pi version", () => {
 		expect(piPatches()).toEqual([
-			"@earendil-works+pi-coding-agent+1.5.2.patch",
+			"@earendil-works+pi-coding-agent+1.8.0.patch",
 		]);
 	});
 

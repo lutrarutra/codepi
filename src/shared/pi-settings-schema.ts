@@ -74,7 +74,6 @@ export const SETTINGS_SCHEMA: SchemaSection[] = [
 			f("autocompleteMaxVisible", "Autocomplete max visible", "number"),
 			f("lastChangelogVersion", "Last changelog version", "string"),
 			f("trackingId", "Tracking id", "string"),
-			f("enableInstallTelemetry", "Enable install telemetry", "boolean"),
 			f("enableAnalytics", "Enable analytics", "boolean"),
 		],
 	},
@@ -114,6 +113,7 @@ export const SETTINGS_SCHEMA: SchemaSection[] = [
 			f("thinkingBudgets", "Thinking budgets", "object", undefined, 'JSON: {"minimal":1000,"low":2000,"medium":4000,"high":8000}'),
 			f("markdown", "Markdown", "object", undefined, 'JSON: {"codeBlockIndent":"  "}'),
 			f("warnings", "Warnings", "object", undefined, 'JSON: {"anthropicExtraUsage":false}'),
+			f("notices", "Transcript notices", "object", undefined, 'JSON: {"cacheMisses":false,"cacheWarming":false,"compactionCosts":false,"reasoningDrops":false}'),
 		],
 	},
 ];

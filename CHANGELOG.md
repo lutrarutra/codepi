@@ -2,6 +2,29 @@
 
 All notable changes to CodePi are documented in this file.
 
+## Unreleased
+
+- **Update to pi 1.8.0** (from 1.5.2), with `pi-coding-agent` and `pi-tui`
+  still pinned exactly.
+  - The host-integration patch is unchanged in content: every hunk still
+    matches 1.8.0, and only its line offsets moved (the startup-hint block
+    in `interactive-mode.js` shifted by 82 lines, which patch-package does
+    not accept, so the patch was regenerated). The `package.json` hunk
+    (`require` export) is kept by hand, because patch-package leaves
+    `package.json` changes out when it regenerates a patch.
+  - pi-tui's `truncateToVisualLines` now returns `readonly string[]`; the
+    bash tool's render cache is typed to match.
+  - Settings schema: drop `enableInstallTelemetry` (removed in pi 1.7) and
+    add `notices` (`cacheMisses`, `cacheWarming`, `compactionCosts`,
+    `reasoningDrops`), which replaces `showCacheMissNotices` since pi 1.6.1.
+  - Packaging: the allowlist drops `@stablelib` and `fast-sha256`, which
+    pi no longer depends on.
+  - Node requirement is unchanged (≥ 22.19.0).
+  - Behaviour from upstream worth knowing: MCP's stateless `2026-07-28`
+    revision, Wayland copies forced to `text/plain`, WSL detection that
+    falls back to `/proc/version`, and shifted characters typing correctly
+    in dialogs under xterm `modifyOtherKeys` (which VS Code uses).
+
 ## 0.9.0
 
 - **Update to pi 1.5.2** (from 1.0.4). `@earendil-works/pi-coding-agent` is

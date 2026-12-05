@@ -71,11 +71,11 @@ describe("validateSettings", () => {
 			"transport", "steeringMode", "followUpMode", "theme", "compaction",
 			"branchSummary", "retry", "hideThinkingBlock", "shellPath", "quietStartup",
 			"defaultProjectTrust", "shellCommandPrefix", "npmCommand", "collapseChangelog",
-			"enableInstallTelemetry", "enableAnalytics", "trackingId", "packages",
+			"enableAnalytics", "trackingId", "packages",
 			"extensions", "skills", "prompts", "themes", "enableSkillCommands",
 			"terminal", "images", "enabledModels", "doubleEscapeAction",
 			"treeFilterMode", "thinkingBudgets", "editorPaddingX",
-			"autocompleteMaxVisible", "showHardwareCursor", "markdown", "warnings",
+			"autocompleteMaxVisible", "showHardwareCursor", "markdown", "warnings", "notices",
 			"sessionDir", "httpProxy", "httpIdleTimeoutMs", "websocketConnectTimeoutMs",
 			"cacheWarming",
 		];
