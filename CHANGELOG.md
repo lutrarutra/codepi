@@ -2,7 +2,7 @@
 
 All notable changes to CodePi are documented in this file.
 
-## Unreleased
+## 0.10.0
 
 - **Update to pi 1.8.0** (from 1.5.2), with `pi-coding-agent` and `pi-tui`
   still pinned exactly.
