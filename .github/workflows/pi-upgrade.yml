@@ -1,0 +1,667 @@
+name: pi-upgrade
+
+# Keeps pi (@earendil-works/pi-coding-agent + pi-tui) up to date.
+#
+#  Stage 1, check and plan
+#   detect     newest pi release >= 48h old, newer than the pinned one
+#   prepare    deterministic bump pushed to branch deps/pi (scripts/pi-bump.mjs)
+#   plan       Claude Code, Opus 5.5 at high effort: researches what changed
+#              upstream and writes a plan. Read-only; changes nothing.
+#  Stage 2, implement
+#   implement  Claude Code, Opus 5.5 at medium effort: carries out the plan and
+#              runs the full suite (make ci). Read-only token: it cannot push or
+#              comment. Skipped when the plan says the work is not mechanical.
+#   apply      pushes the agent's changes (App token, no AI)
+#   test       full suite (make ci) on the pushed branch (no AI, no secrets)
+#   pr         opens/updates the PR with the plan, the report and the test result
+#   gate       fixed rules (.github/upgrade-gate.mjs, always run from main)
+#              decide whether the PR may auto-merge. The gate can only reject.
+#
+# Runs only on schedule / workflow_dispatch, so the workflow definition, the
+# gate and the agent prompts always come from main, never from the PR branch.
+#
+# Repo settings this relies on:
+#   vars.PI_UPGRADE_ENABLED  'true' to run on schedule (pause: anything else)
+#   vars.UPGRADE_AUTOMERGE   'true' to enable auto-merge (else report-only)
+#   vars.UPGRADE_APP_ID, secrets.UPGRADE_APP_KEY  GitHub App without the
+#     "workflows" permission (pushes made with it trigger CI)
+#   secrets.CLAUDE_CODE_OAUTH_TOKEN
+
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Force a target pi version (x.y.z). Empty = newest eligible release."
+        required: false
+      rerun:
+        description: "Re-run plan + implement on the current deps/pi branch (no new bump)."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pi-upgrade
+  cancel-in-progress: false
+
+env:
+  BRANCH: deps/pi
+  MIN_AGE_HOURS: "48"
+
+jobs:
+  # ── Stage 1: check and plan ──────────────────────────────────────────────
+  detect:
+    if: github.event_name == 'workflow_dispatch' || vars.PI_UPGRADE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    outputs:
+      target: ${{ steps.pick.outputs.target }}
+      rerun: ${{ steps.pick.outputs.rerun }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.UPGRADE_APP_ID }}
+          private-key: ${{ secrets.UPGRADE_APP_KEY }}
+
+      - name: Ensure labels exist
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          gh label create upgrade:pending --color c5def5 --description "pi upgrade under automated review" --force
+          gh label create upgrade:auto --color 0e8a16 --description "pi upgrade passed the gate" --force
+          gh label create upgrade:needs-decision --color d93f0b --description "pi upgrade needs a person" --force
+          gh label create release --color 5319e7 --description "Release PR" --force
+
+      # Branch protection requires up-to-date branches; keep gate-approved
+      # upgrades mergeable. App token, so the update triggers CI.
+      - name: Update approved upgrade PRs that are behind main
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          for pr in $(gh pr list --state open --label upgrade:auto --json number --jq '.[].number'); do
+            gh pr update-branch "$pr" || echo "::warning::could not update PR #$pr"
+          done
+
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_RERUN: ${{ inputs.rerun }}
+        run: |
+          if [ "$INPUT_RERUN" = "true" ]; then
+            git ls-remote --exit-code origin "refs/heads/$BRANCH" >/dev/null \
+              || { echo "::error::branch $BRANCH does not exist"; exit 1; }
+            echo "rerun=true" >> "$GITHUB_OUTPUT"
+            echo "Re-running plan + implement on $BRANCH"
+            exit 0
+          fi
+
+          if [ -n "$INPUT_VERSION" ]; then
+            target="$INPUT_VERSION"
+          else
+            target=$(node scripts/pi-bump.mjs detect --min-age-hours "$MIN_AGE_HOURS" \
+              | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).target ?? ""')
+          fi
+          if [ -z "$target" ]; then
+            echo "No eligible pi release."
+            exit 0
+          fi
+          title="chore(deps): update pi to $target"
+
+          if [ -z "$INPUT_VERSION" ]; then
+            # A closed, unmerged PR for this version means a person declined it.
+            declined=$(gh pr list --state closed --head "$BRANCH" --search "\"$title\" in:title is:unmerged" --json number --jq 'length')
+            if [ "$declined" != "0" ]; then
+              echo "pi $target was declined earlier (closed PR); skipping."
+              exit 0
+            fi
+          fi
+
+          open=$(gh pr list --state open --head "$BRANCH" --json number,title,labels \
+            --jq '.[0] // empty | [.number, .title, ([.labels[].name] | join(","))] | @tsv')
+          if [ -n "$open" ]; then
+            IFS=$'\t' read -r open_pr open_title open_labels <<<"$open"
+            if [ "$open_title" = "$title" ] && [ -z "$INPUT_VERSION" ]; then
+              echo "PR #$open_pr already targets pi $target."
+              exit 0
+            fi
+            # Don't overwrite an upgrade a person is deciding on.
+            if [[ ",$open_labels," == *",upgrade:needs-decision,"* ]] && [ -z "$INPUT_VERSION" ]; then
+              echo "::notice::pi $target is out, but PR #$open_pr ($open_title) is waiting for a decision. Merge or close it first."
+              exit 0
+            fi
+          fi
+
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "Upgrading to pi $target"
+
+  prepare:
+    needs: detect
+    if: needs.detect.outputs.target != ''
+    runs-on: ubuntu-latest
+    env:
+      TARGET: ${{ needs.detect.outputs.target }}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.UPGRADE_APP_ID }}
+          private-key: ${{ secrets.UPGRADE_APP_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Git identity
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+
+      # A newer release supersedes an open upgrade PR: make sure the raw bump
+      # pushed below can't be auto-merged before it has been reviewed.
+      - name: Hold an existing upgrade PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          pr=$(gh pr list --state open --head "$BRANCH" --json number --jq '.[0].number // ""')
+          if [ -n "$pr" ]; then
+            gh pr merge --disable-auto "$pr" || true
+            gh pr edit "$pr" --add-label upgrade:pending --remove-label upgrade:auto --remove-label upgrade:needs-decision
+          fi
+
+      # Pins both packages, updates the lockfile without install scripts and
+      # renames the patch. Never edits the patch. Pushes the branch only; the
+      # PR is opened after implementation and the full test suite.
+      - name: Bump
+        run: |
+          git checkout -B "$BRANCH"
+          mkdir -p "$RUNNER_TEMP/prep"
+          node scripts/pi-bump.mjs prepare "$TARGET" --out "$RUNNER_TEMP/prep/prep.json"
+          git add package.json package-lock.json patches
+          git commit -m "chore(deps): update pi to $TARGET"
+          git push --force origin "$BRANCH"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upgrade-prep
+          path: ${{ runner.temp }}/prep/
+
+  plan:
+    needs: [detect, prepare]
+    if: >-
+      always() && needs.detect.result == 'success' &&
+      (needs.prepare.result == 'success' || needs.detect.outputs.rerun == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Read-only, and nothing it edits leaves this runner: only .upgrade/plan.*
+    # is uploaded.
+    permissions:
+      contents: read
+    outputs:
+      agent: ${{ steps.claude.outcome }}
+      proceed: ${{ steps.result.outputs.proceed }}
+      head: ${{ steps.prompt.outputs.head }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            webview-ui/package-lock.json
+
+      # The prompt is read from main, not from the branch.
+      - id: prompt
+        env:
+          PROMPT_FILE: .github/upgrade-plan-prompt.md
+        run: |
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          old=$(git show origin/main:package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).dependencies["@earendil-works/pi-coding-agent"]')
+          new=$(node -p 'require("./package.json").dependencies["@earendil-works/pi-coding-agent"]')
+          {
+            echo "text<<PROMPT_EOF_7c1d"
+            git show "origin/main:$PROMPT_FILE" \
+              | OLD="$old" NEW="$new" node -e 'let s=require("fs").readFileSync(0,"utf8");for(const k of ["OLD","NEW"])s=s.replaceAll("$"+k,process.env[k]);process.stdout.write(s)'
+            echo
+            echo "PROMPT_EOF_7c1d"
+          } >> "$GITHUB_OUTPUT"
+          mkdir -p .upgrade
+
+      - id: claude
+        uses: anthropics/claude-code-action@v1
+        continue-on-error: true
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          claude_args: >-
+            --model claude-opus-5-5
+            --effort high
+            --max-turns 80
+            --allowedTools "Read,Glob,Grep,Write(.upgrade/**),Edit(.upgrade/**),Bash(npm ci*),Bash(npm diff*),Bash(npm view*),Bash(npm ls*),Bash(npm test*),Bash(npx vitest*),Bash(npx tsc*),Bash(make ci),Bash(make verify),Bash(make check-types),Bash(make unit),Bash(make smoke),Bash(git status*),Bash(git diff*),Bash(git log*),Bash(git show*),Bash(grep *),Bash(ls *),Bash(cat *),Bash(head *),Bash(tail *),Bash(wc *),Bash(diff *),Bash(mkdir *)"
+
+      - id: result
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/plan"
+          mkdir -p "$out"
+          cp .upgrade/plan.md .upgrade/plan.json "$out/" 2>/dev/null || true
+          proceed=$(node -p 'try { JSON.parse(require("fs").readFileSync(".upgrade/plan.json", "utf8")).proceed === true } catch { false }')
+          echo "proceed=$proceed" >> "$GITHUB_OUTPUT"
+          echo "Plan says proceed=$proceed"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-plan
+          path: ${{ runner.temp }}/plan/
+          if-no-files-found: warn
+
+  # ── Stage 2: implement ───────────────────────────────────────────────────
+  implement:
+    needs: plan
+    if: >-
+      always() && needs.plan.result == 'success' &&
+      needs.plan.outputs.agent == 'success' && needs.plan.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Read-only. The agent cannot push, comment or label; `apply` does that.
+    permissions:
+      contents: read
+    outputs:
+      agent: ${{ steps.claude.outcome }}
+    env:
+      HEAD_SHA: ${{ needs.plan.outputs.head }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.head }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            webview-ui/package-lock.json
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: upgrade-plan
+          path: .upgrade
+
+      - id: prompt
+        env:
+          PROMPT_FILE: .github/upgrade-implement-prompt.md
+        run: |
+          old=$(git show origin/main:package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).dependencies["@earendil-works/pi-coding-agent"]')
+          new=$(node -p 'require("./package.json").dependencies["@earendil-works/pi-coding-agent"]')
+          {
+            echo "text<<PROMPT_EOF_7c1d"
+            git show "origin/main:$PROMPT_FILE" \
+              | OLD="$old" NEW="$new" node -e 'let s=require("fs").readFileSync(0,"utf8");for(const k of ["OLD","NEW"])s=s.replaceAll("$"+k,process.env[k]);process.stdout.write(s)'
+            echo
+            echo "PROMPT_EOF_7c1d"
+          } >> "$GITHUB_OUTPUT"
+
+      - id: claude
+        uses: anthropics/claude-code-action@v1
+        continue-on-error: true
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          prompt: ${{ steps.prompt.outputs.text }}
+          claude_args: >-
+            --model claude-opus-5-5
+            --effort medium
+            --max-turns 100
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(npm ci*),Bash(npm diff*),Bash(npm view*),Bash(npm ls*),Bash(npm test*),Bash(npx patch-package*),Bash(npx vitest*),Bash(npx tsc*),Bash(make ci),Bash(make verify),Bash(make check-types),Bash(make unit),Bash(make smoke),Bash(git status*),Bash(git diff*),Bash(git log*),Bash(git show*),Bash(grep *),Bash(ls *),Bash(cat *),Bash(head *),Bash(tail *),Bash(wc *),Bash(diff *),Bash(mkdir *),Bash(rm .upgrade/*)"
+
+      # Everything the agent changed, as a binary-safe patch, plus its outputs.
+      - name: Collect results
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/upgrade"
+          mkdir -p "$out"
+          cp .upgrade/verdict.json .upgrade/comment.md "$out/" 2>/dev/null || true
+          git add -A
+          git diff --cached --binary > "$out/fixes.patch"
+          echo "$HEAD_SHA" > "$out/base-sha"
+          echo "Changed files:"; git diff --cached --stat
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: upgrade-review
+          path: ${{ runner.temp }}/upgrade/
+          if-no-files-found: error
+
+  apply:
+    needs: [plan, implement]
+    if: always() && needs.implement.result == 'success' && needs.implement.outputs.agent == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.UPGRADE_APP_ID }}
+          private-key: ${{ secrets.UPGRADE_APP_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: upgrade-review
+          path: ${{ runner.temp }}/upgrade
+
+      - name: Git identity
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+
+      - name: Push the agent's changes
+        run: |
+          in="$RUNNER_TEMP/upgrade"
+          if [ "$(git rev-parse HEAD)" != "$(cat "$in/base-sha")" ]; then
+            echo "::error::$BRANCH moved while the agents were working; not applying the changes."
+            exit 1
+          fi
+          if [ ! -s "$in/fixes.patch" ]; then
+            echo "Agent made no changes."
+            exit 0
+          fi
+          git apply --index --binary "$in/fixes.patch"
+          new=$(node -p 'require("./package.json").dependencies["@earendil-works/pi-coding-agent"]')
+          git commit -m "fix(deps): adapt CodePi to pi $new" -m "Changes made by the automated upgrade (Claude Code)."
+          # Fails if the agent touched .github/workflows: the App has no
+          # workflows permission. The gate would reject that anyway.
+          git push origin "HEAD:$BRANCH"
+
+  # Full suite on exactly what will be in the PR. No AI, no secrets.
+  test:
+    needs: [plan, implement, apply]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      head: ${{ steps.head.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          persist-credentials: false
+
+      - id: head
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            webview-ui/package-lock.json
+
+      - run: npm ci
+      - run: npm ci
+        working-directory: webview-ui
+      - run: make ci
+
+  pr:
+    needs: [detect, prepare, plan, implement, apply, test]
+    if: >-
+      always() && needs.detect.result == 'success' &&
+      (needs.prepare.result == 'success' || needs.detect.outputs.rerun == 'true')
+    runs-on: ubuntu-latest
+    outputs:
+      pr: ${{ steps.open.outputs.pr }}
+    env:
+      PLAN: ${{ needs.plan.outputs.agent }}
+      IMPLEMENT: ${{ needs.implement.result }}
+      AGENT: ${{ needs.implement.outputs.agent }}
+      APPLY: ${{ needs.apply.result }}
+      TEST: ${{ needs.test.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.UPGRADE_APP_ID }}
+          private-key: ${{ secrets.UPGRADE_APP_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BRANCH }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-prep
+          path: ${{ runner.temp }}/prep
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-plan
+          path: ${{ runner.temp }}/plan
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-review
+          path: ${{ runner.temp }}/upgrade
+
+      - id: open
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          old=$(git show origin/main:package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).dependencies["@earendil-works/pi-coding-agent"]')
+          new=$(node -p 'require("./package.json").dependencies["@earendil-works/pi-coding-agent"]')
+          title="chore(deps): update pi to $new"
+          node - "$RUNNER_TEMP" "$old" "$new" > "$RUNNER_TEMP/body.md" <<'EOF'
+          const fs = require("fs");
+          const [tmp, from, to] = process.argv.slice(2);
+          const read = (p) => { try { return JSON.parse(fs.readFileSync(p, "utf8")); } catch { return null; } };
+          const p = read(`${tmp}/prep/prep.json`);
+          const e = process.env;
+          const ok = (v) => (v === "success" ? "✅" : v === "skipped" ? "⏭️ skipped" : `❌ ${v || "not run"}`);
+          const rows = [
+            ["Planning agent (Opus 5.5, high)", ok(e.PLAN)],
+            ["Implementation agent (Opus 5.5, medium)", e.IMPLEMENT === "skipped" ? "⏭️ skipped (plan: not mechanical)" : ok(e.AGENT)],
+            ["Changes pushed", ok(e.APPLY)],
+            ["Full test suite (`make ci`)", ok(e.TEST)],
+          ];
+          if (p) rows.unshift(
+            ["pi-tui", `${p.piTuiFrom} → ${p.piTuiTo} (lockstep: ${p.lockstep ? "yes" : "**no**"})`],
+            ["Node requirement", `${p.nodeEngineFrom} → ${p.nodeEngine}`],
+            ["Patch applied as-is", p.patchApplies ? "yes" : "no"],
+          );
+          console.log(`Automated upgrade of pi **${from} → ${to}** (\`pi-coding-agent\` and \`pi-tui\`).
+
+          | | |
+          |---|---|
+          ${rows.map(([a, b]) => `| ${a} | ${b} |`).join("\n")}
+
+          The plan and the implementation report are in the comment below. The gate labels this PR
+          \`upgrade:auto\` or \`upgrade:needs-decision\`. Close it to skip pi ${to}.
+
+          Run: ${e.RUN_URL} · Upstream: https://www.npmjs.com/package/@earendil-works/pi-coding-agent/v/${to}`);
+          EOF
+
+          pr=$(gh pr list --state open --head "$BRANCH" --json number --jq '.[0].number // ""')
+          if [ -z "$pr" ]; then
+            gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md" --label upgrade:pending
+            pr=$(gh pr list --state open --head "$BRANCH" --json number --jq '.[0].number')
+          else
+            gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+
+      - name: Post the plan and the implementation report
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PR: ${{ steps.open.outputs.pr }}
+        run: |
+          plan="$RUNNER_TEMP/plan"
+          in="$RUNNER_TEMP/upgrade"
+          {
+            echo "### Plan (Opus 5.5, high effort)"
+            echo
+            if [ -s "$plan/plan.md" ]; then
+              echo '<details open><summary>plan.md</summary>'
+              echo
+              head -c 30000 "$plan/plan.md"
+              echo
+              echo '</details>'
+            else
+              echo "_The planning agent produced no plan (outcome: ${PLAN:-none})._"
+            fi
+            echo
+            echo "### Implementation (Opus 5.5, medium effort)"
+            echo
+            if [ "$IMPLEMENT" = "skipped" ]; then
+              echo "_Skipped: the plan says this upgrade needs non-mechanical work. Over to a person._"
+            elif [ -s "$in/comment.md" ]; then
+              head -c 20000 "$in/comment.md"
+            else
+              echo "_The implementation agent produced no report (job: ${IMPLEMENT:-none}, agent: ${AGENT:-none})._"
+            fi
+            for f in "$plan/plan.json" "$in/verdict.json"; do
+              if [ -s "$f" ]; then
+                echo
+                echo "<details><summary>$(basename "$f")</summary>"
+                echo
+                echo '```json'
+                cat "$f"
+                echo '```'
+                echo '</details>'
+              fi
+            done
+          } > "$RUNNER_TEMP/comment.md"
+          gh pr comment "$PR" --body-file "$RUNNER_TEMP/comment.md"
+
+  gate:
+    needs: [plan, implement, apply, test, pr]
+    if: always() && needs.pr.result == 'success' && needs.pr.outputs.pr != ''
+    runs-on: ubuntu-latest
+    env:
+      PR: ${{ needs.pr.outputs.pr }}
+      PLAN: ${{ needs.plan.outputs.agent }}
+      AGENT: ${{ needs.implement.outputs.agent }}
+      APPLY: ${{ needs.apply.result }}
+      TEST: ${{ needs.test.result }}
+      TESTED_SHA: ${{ needs.test.outputs.head }}
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.UPGRADE_APP_ID }}
+          private-key: ${{ secrets.UPGRADE_APP_KEY }}
+
+      # The gate script comes from main; the branch is only diffed.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-plan
+          path: ${{ runner.temp }}/plan
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: upgrade-review
+          path: ${{ runner.temp }}/upgrade
+
+      - name: Evaluate
+        run: |
+          git fetch --no-tags origin "+refs/heads/$BRANCH:refs/remotes/pr/head"
+          echo "HEAD_SHA=$(git rev-parse pr/head)" >> "$GITHUB_ENV"
+          node .github/upgrade-gate.mjs --plan "$RUNNER_TEMP/plan/plan.json" \
+            --verdict "$RUNNER_TEMP/upgrade/verdict.json" \
+            --base origin/main --head pr/head > "$RUNNER_TEMP/gate.json" || true
+          cat "$RUNNER_TEMP/gate.json"
+
+      - name: Label, comment, auto-merge
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          AUTOMERGE: ${{ vars.UPGRADE_AUTOMERGE }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          reasons=$(node -e '
+            const fs = require("fs");
+            let r;
+            try { r = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); }
+            catch { r = { pass: false, reasons: ["gate did not produce a result"] }; }
+            const e = process.env;
+            const out = [...r.reasons];
+            if (e.PLAN !== "success") out.push(`planning agent did not finish (${e.PLAN || "skipped"})`);
+            if (e.AGENT !== "success") out.push(`implementation did not run or finish (${e.AGENT || "skipped"})`);
+            if (e.APPLY !== "success") out.push(`pushing the agent changes failed (${e.APPLY || "skipped"})`);
+            if (e.TEST !== "success") out.push(`full test suite (make ci) failed (${e.TEST || "not run"})`);
+            else if (e.TESTED_SHA !== e.HEAD_SHA) out.push("the branch changed after the full test suite ran");
+            console.log([...new Set(out)].map((x) => `- ${x}`).join("\n"));
+          ' "$RUNNER_TEMP/gate.json")
+
+          if [ -z "$reasons" ]; then
+            gh pr edit "$PR" --remove-label upgrade:pending --remove-label upgrade:needs-decision --add-label upgrade:auto
+            if [ "$AUTOMERGE" = "true" ]; then
+              gh pr merge "$PR" --auto --squash
+              gh pr comment "$PR" --body "Gate passed: auto-merge is on; it merges once CI passes."
+            else
+              gh pr comment "$PR" --body "Gate passed. **Report-only mode** (\`UPGRADE_AUTOMERGE\` is not \`true\`): merge by hand if you agree."
+            fi
+          else
+            gh pr edit "$PR" --remove-label upgrade:pending --remove-label upgrade:auto --add-label upgrade:needs-decision
+            gh pr edit "$PR" --add-reviewer "$OWNER" || true
+            printf 'Not auto-merged:\n\n%s\n' "$reasons" | gh pr comment "$PR" --body-file -
+          fi

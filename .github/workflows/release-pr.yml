@@ -1,0 +1,118 @@
+name: release-pr
+
+# When CHANGELOG.md has entries under "## Unreleased" on main, open (or
+# refresh) a release PR on branch release/next: "chore(release): X.Y.Z".
+# Merging it makes tag-release.yml push vX.Y.Z, which runs publish.yml.
+#
+# Version = latest v* tag + bump. The bump is the workflow_dispatch input, else
+# vars.RELEASE_BUMP, else "minor" (pi updates have been minor releases).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump"
+        type: choice
+        options: [minor, patch, major]
+        default: minor
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-pr
+  cancel-in-progress: true
+
+env:
+  BRANCH: release/next
+
+jobs:
+  release-pr:
+    runs-on: ubuntu-latest
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.UPGRADE_APP_ID }}
+          private-key: ${{ secrets.UPGRADE_APP_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - id: check
+        run: |
+          notes=$(node scripts/release-next.mjs check)
+          if [ -z "$notes" ]; then
+            echo "Nothing under ## Unreleased."
+            exit 0
+          fi
+          tag=$(git tag --list 'v*.*.*' --sort=-v:refname | head -1)
+          bump="${INPUT_BUMP:-${RELEASE_BUMP:-minor}}"
+          version=$(node scripts/release-next.mjs next "${tag:-v0.0.0}" "$bump")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version ($bump after ${tag:-no tag})"
+        env:
+          INPUT_BUMP: ${{ inputs.bump }}
+          RELEASE_BUMP: ${{ vars.RELEASE_BUMP }}
+
+      - name: Git identity
+        if: steps.check.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          id=$(gh api "/users/${SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${SLUG}[bot]"
+          git config user.email "${id}+${SLUG}[bot]@users.noreply.github.com"
+
+      - name: Cut the release on release/next
+        if: steps.check.outputs.version != ''
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          git checkout -B "$BRANCH"
+          # Same files the manual chore(release) commits touched.
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          npm --prefix webview-ui version "$VERSION" --no-git-tag-version --allow-same-version
+          node scripts/release-next.mjs cut "$VERSION"
+          git add package.json package-lock.json webview-ui/package.json webview-ui/package-lock.json CHANGELOG.md
+          git commit -m "chore(release): $VERSION"
+          git push --force origin "$BRANCH"
+
+      - name: Open or update the PR
+        if: steps.check.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          # After the cut, the notes live under "## $VERSION" in the branch's CHANGELOG.
+          notes=$(awk -v v="## $VERSION" '$0==v{f=1;next} /^## /{if(f)exit} f' CHANGELOG.md)
+          {
+            echo "Release **$VERSION**. Merging this PR tags \`v$VERSION\` and publishes to the VS Code Marketplace and Open VSX."
+            echo
+            echo "### Before merging"
+            echo
+            echo "- [ ] Install the VSIX from this PR's \`ci\` run artifact (\`codepi-ci-<pr>\`)"
+            echo "- [ ] Manual QA in VS Code: open the panel, run a prompt, tool calls (bash/edit) render, copy to clipboard, sessions view, settings view"
+            echo "- [ ] The changelog below reads well"
+            echo
+            echo "### Changelog"
+            echo "$notes"
+          } > "$RUNNER_TEMP/body.md"
+
+          title="chore(release): $VERSION"
+          pr=$(gh pr list --state open --head "$BRANCH" --json number --jq '.[0].number // ""')
+          if [ -z "$pr" ]; then
+            gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md" --label release
+          else
+            gh pr edit "$pr" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          fi

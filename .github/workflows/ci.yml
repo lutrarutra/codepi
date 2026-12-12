@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Node 22 (>= 22.19) is required: see publish.yml.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            webview-ui/package-lock.json
+
+      # postinstall runs patch-package; it fails the job when the pi patch
+      # does not apply.
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install webview dependencies
+        working-directory: webview-ui
+        run: npm ci
+
+      # Types, unit tests, smoke test, VSIX packaging and content check: the
+      # same suite the automated pi upgrade runs (see the Makefile).
+      - name: Full test suite
+        run: make ci
+
+      - name: Upload VSIX
+        uses: actions/upload-artifact@v4
+        with:
+          name: codepi-ci-${{ github.event.pull_request.number || github.sha }}
+          path: dist/codepi-ci.vsix
+          retention-days: 14
