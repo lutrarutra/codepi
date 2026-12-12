@@ -7,6 +7,22 @@ New entries go under `## Unreleased`. The release workflow
 
 ## Unreleased
 
+- **Update to pi 1.9.0** (from 1.8.0), with `pi-coding-agent` and `pi-tui`
+  still pinned exactly.
+  - The host-integration patch is unchanged in content and still applies:
+    no hunk was dropped. Only the startup-hint block in `interactive-mode.js`
+    moved (9 lines earlier), which patch-package accepts as an offset.
+  - No code changes were needed in CodePi.
+  - Settings schema is unchanged (pi's only settings change is the
+    `codemode.inlineBudget` default, which CodePi does not mirror).
+  - Packaging: the allowlist is unchanged.
+  - Node requirement is unchanged (≥ 22.19.0).
+  - Behaviour from upstream worth knowing: an invalid `keybindings.json` now
+    shows a warning at startup and after `/reload`; a new built-in
+    `/login google-ai-ultra` sign-in; `/model` and model autocomplete show
+    model labels and rank by them; `codemode.inlineBudget` now defaults to
+    0, and codemode lists its tools in a system-prompt section.
+
 ## 0.10.0
 
 - **Update to pi 1.8.0** (from 1.5.2), with `pi-coding-agent` and `pi-tui`
