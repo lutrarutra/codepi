@@ -123,6 +123,10 @@ patches
 scripts
 .github
 .pi
+# Local agent tooling and the automated pi upgrade's scratch output
+# (.github/workflows/pi-upgrade.yml writes .upgrade/ while it runs make ci).
+.superpowers
+.upgrade
 webview-ui/vite.config.ts
 webview-ui/vite.terminal.config.ts
 webview-ui/tsconfig.json
