@@ -86,6 +86,10 @@ jobs:
     name: Publish VSIX
     needs: build
     runs-on: ubuntu-latest
+    # VSCE_PAT and OVSX_PAT live in this environment, which only v* tags may
+    # deploy to, so no other workflow (e.g. the automated pi upgrade) can
+    # read them.
+    environment: marketplace
 
     steps:
       - name: Download VSIX artifact

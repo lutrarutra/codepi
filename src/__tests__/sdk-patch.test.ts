@@ -11,7 +11,14 @@ const CORE_DIR = path.resolve(
 	"node_modules/@earendil-works/pi-coding-agent/dist/core",
 );
 
-describe("SDK host-integration patch (1.8.0)", () => {
+// The pinned pi version, read from package.json so a version bump does not
+// have to touch this file (the automated upgrade gate rejects test edits).
+const PKG = JSON.parse(
+	fs.readFileSync(path.resolve(process.cwd(), "package.json"), "utf8"),
+) as { dependencies: Record<string, string> };
+const PI_VERSION = PKG.dependencies["@earendil-works/pi-coding-agent"];
+
+describe(`SDK host-integration patch (${PI_VERSION})`, () => {
 	it("threads options.terminal into createInteractiveTui", () => {
 		const js = fs.readFileSync(
 			path.join(DIST_DIR, "interactive-mode.js"),
@@ -41,7 +48,7 @@ describe("SDK host-integration patch (1.8.0)", () => {
 		);
 	});
 
-	describe("SDK baseToolsOverride exposure patch (1.8.0)", () => {
+	describe(`SDK baseToolsOverride exposure patch (${PI_VERSION})`, () => {
 		it("passes baseToolsOverride through createAgentSession", () => {
 			const js = fs.readFileSync(path.join(CORE_DIR, "sdk.js"), "utf8");
 			expect(js).toMatch(/baseToolsOverride: options\.baseToolsOverride/);
@@ -101,7 +108,7 @@ describe("SDK host-integration patch (1.8.0)", () => {
 	});
 });
 
-describe("SDK patch scope (1.8.0)", () => {
+describe(`SDK patch scope (${PI_VERSION})`, () => {
 	// The patch exists only for what upstream still lacks: the baseToolsOverride
 	// exposure, the prompt-metadata/renderer pass-through, the CJS `require`
 	// export condition, the host clipboard hook, and startup hints that skip
@@ -116,9 +123,16 @@ describe("SDK patch scope (1.8.0)", () => {
 			.filter((file) => file.endsWith(".patch"));
 	}
 
+	it("pins pi-coding-agent and pi-tui exactly, to the same version", () => {
+		// The two packages are released in lockstep and pi pins its own
+		// packages exactly, so a mismatch means a half-done bump.
+		expect(PI_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+		expect(PKG.dependencies["@earendil-works/pi-tui"]).toBe(PI_VERSION);
+	});
+
 	it("ships exactly one patch, for the pinned pi version", () => {
 		expect(piPatches()).toEqual([
-			"@earendil-works+pi-coding-agent+1.8.0.patch",
+			`@earendil-works+pi-coding-agent+${PI_VERSION}.patch`,
 		]);
 	});
 

@@ -1,0 +1,50 @@
+name: tag-release
+
+# Merging the release/next PR ("chore(release): X.Y.Z") pushes tag vX.Y.Z on
+# the merge commit. The tag is pushed with the App token because tags pushed
+# with GITHUB_TOKEN do not start other workflows; publish.yml then builds and
+# publishes as it always has.
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  tag:
+    if: github.event.pull_request.merged == true && github.event.pull_request.head.ref == 'release/next'
+    runs-on: ubuntu-latest
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.UPGRADE_APP_ID }}
+          private-key: ${{ secrets.UPGRADE_APP_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Push the tag
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          version=$(node -p 'require("./package.json").version')
+          if [ "$TITLE" != "chore(release): $version" ]; then
+            echo "::error::PR title '$TITLE' does not match package.json version $version"
+            exit 1
+          fi
+          git fetch origin main --no-tags
+          git merge-base --is-ancestor "$SHA" origin/main
+          if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
+            echo "::error::tag v$version already exists"
+            exit 1
+          fi
+          git tag "v$version" "$SHA"
+          git push origin "v$version"

@@ -30,7 +30,7 @@ VSCE ?= $(or $(shell command -v vsce 2>/dev/null),npx --yes @vscode/vsce)
 OVSX ?= $(or $(shell command -v ovsx 2>/dev/null),npx --yes ovsx)
 
 .PHONY: help all build build-webview build-extension build-bundled check-types lint test unit \
-	watch dev smoke verify package check-package vsix install uninstall clean version _sync-version \
+	watch dev smoke verify ci package check-package vsix install uninstall clean version _sync-version \
 	deps deps-root deps-webview publish-openvsx
 
 help: ## Show this help
@@ -72,6 +72,15 @@ smoke: build-bundled ## Load the compiled bundled extensions in isolation (smoke
 	@node resources/extensions/__tests__/smoke-load.mjs
 
 verify: check-types unit smoke ## Full pre-release check (types + tests + smoke)
+
+# Used by CI and the automated pi upgrade. Unlike `vsix`, it never syncs the
+# version from git tags, so it leaves package.json untouched.
+ci: verify ## Full test suite: verify, then package a VSIX and check its contents
+	@rm -f dist/*.vsix; mkdir -p dist
+	@npx --yes @vscode/vsce@3.9.2 package -o dist/codepi-ci.vsix
+	@unzip -l dist/codepi-ci.vsix | grep -q "extension/node_modules/@earendil-works/pi-coding-agent/" \
+		|| { echo "ERROR: vsix contains no node_modules; the extension would fail at activation"; exit 1; }
+	@node scripts/check-package.mjs
 
 ## ── Package ─────────────────────────────────────────────────
 

@@ -2,6 +2,11 @@
 
 All notable changes to CodePi are documented in this file.
 
+New entries go under `## Unreleased`. The release workflow
+(`.github/workflows/release-pr.yml`) turns that heading into the next version.
+
+## Unreleased
+
 ## 0.10.0
 
 - **Update to pi 1.8.0** (from 1.5.2), with `pi-coding-agent` and `pi-tui`
