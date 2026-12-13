@@ -73,6 +73,7 @@ export const SETTINGS_SCHEMA: SchemaSection[] = [
 			f("editorPaddingX", "Editor horizontal padding", "number"),
 			f("autocompleteMaxVisible", "Autocomplete max visible", "number"),
 			f("lastChangelogVersion", "Last changelog version", "string"),
+			f("radiusIntroShown", "Radius intro shown", "boolean", undefined, "Set by pi once its Pi to Radius startup animation has played (fullscreen mode only); remove to play it again"),
 			f("trackingId", "Tracking id", "string"),
 			f("enableAnalytics", "Enable analytics", "boolean"),
 		],
