@@ -7,6 +7,23 @@ New entries go under `## Unreleased`. The release workflow
 
 ## Unreleased
 
+- **Update to pi 1.9.1** (from 1.9.0), with `pi-coding-agent` and `pi-tui`
+  still pinned exactly.
+  - The host-integration patch is unchanged and still applies: no hunk was
+    dropped. The startup-hint block in `interactive-mode.js` keeps its
+    9-line offset.
+  - No code fixes were needed in CodePi.
+  - Settings schema: pi added the internal flag `radiusIntroShown` (set once
+    its Radius startup animation has played). CodePi now mirrors it next to
+    `lastChangelogVersion`.
+  - Packaging: the allowlist is unchanged.
+  - Node requirement is unchanged (≥ 22.19.0).
+  - Behaviour from upstream worth knowing: the one-time Pi→Radius startup
+    animation and the `/radius` command need fullscreen mode, so they do not
+    appear in CodePi (regular mode); the system prompt now names the current
+    model; long transcripts redraw faster; a stuck MCP server can no longer
+    hang `/reload` or exit.
+
 ## 0.11.0
 
 - **Update to pi 1.9.0** (from 1.8.0), with `pi-coding-agent` and `pi-tui`
