@@ -7,6 +7,23 @@ New entries go under `## Unreleased`. The release workflow
 
 ## Unreleased
 
+- **Update to pi 1.10.0** (from 1.9.1), with `pi-coding-agent` and `pi-tui`
+  still pinned exactly.
+  - The host-integration patch is unchanged and still applies: no hunk was
+    dropped. The startup-hint block in `interactive-mode.js` now has a
+    7-line offset.
+  - No code fixes were needed in CodePi.
+  - Settings schema is unchanged.
+  - Packaging: the allowlist is unchanged.
+  - Node requirement is unchanged (≥ 22.19.0).
+  - Behaviour from upstream worth knowing: long transcripts render faster in
+    regular mode, which CodePi uses; wrapping of Greek and Cyrillic text is
+    faster; the system prompt seen by `before_agent_start` now names the model
+    after a model switch; symlinked extensions and AGENTS.md files load once;
+    extension authors get `pi.registerPendingNamespace()`, and codemode's
+    `reachesTools` now returns no tools; GPT-6.3 Astra is available; the
+    Pi→Radius intro is disabled upstream.
+
 - **Update to pi 1.9.1** (from 1.9.0), with `pi-coding-agent` and `pi-tui`
   still pinned exactly.
   - The host-integration patch is unchanged and still applies: no hunk was
