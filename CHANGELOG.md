@@ -7,6 +7,8 @@ New entries go under `## Unreleased`. The release workflow
 
 ## Unreleased
 
+## 0.13.0
+
 - **Update to pi 1.11.0** (from 1.10.0), with `pi-coding-agent` and `pi-tui`
   still pinned exactly.
   - The host-integration patch is unchanged and still applies: no hunk was
