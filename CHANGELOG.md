@@ -7,6 +7,27 @@ New entries go under `## Unreleased`. The release workflow
 
 ## Unreleased
 
+- **Update to pi 1.11.0** (from 1.10.0), with `pi-coding-agent` and `pi-tui`
+  still pinned exactly.
+  - The host-integration patch is unchanged and still applies: no hunk was
+    dropped. The `sdk.js` hunks now have −8/−5 line offsets and the
+    startup-hint block in `interactive-mode.js` a +2 offset.
+  - No code fixes were needed in CodePi.
+  - Settings schema: pi added `markdown.showLinkUrls` (boolean, default
+    `false`; "Show link URLs" in `/settings`). The help text of CodePi's
+    Markdown settings field now shows it.
+  - Packaging: the allowlist is unchanged.
+  - Node requirement is unchanged (≥ 22.19.0).
+  - Behaviour from upstream worth knowing: Markdown links to files in pi's
+    replies are now clickable (`file://` links), and links that point nowhere
+    render as plain text with their target; `@` completion inserts plain paths
+    and pi's file tools no longer strip a leading `@`; a live compaction shows
+    a notice box at the top of the chat; streaming and editing long prompts
+    are faster; model runtimes retired by `/new`, `/resume` and `/fork` are
+    disposed; the Radius `(sub)`/`(payg)` footer label does not appear in
+    CodePi's own footer, but the pay-as-you-go warning still does; Claude
+    Opus/Sonnet 5.6 and Gemini Helium are available.
+
 ## 0.12.0
 
 - **Update to pi 1.10.0** (from 1.9.1), with `pi-coding-agent` and `pi-tui`

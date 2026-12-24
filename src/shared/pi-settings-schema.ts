@@ -112,7 +112,7 @@ export const SETTINGS_SCHEMA: SchemaSection[] = [
 			f("terminal", "Terminal", "object", undefined, 'JSON: {"showImages":true,"imageWidthCells":80,"clearOnShrink":false}'),
 			f("images", "Images", "object", undefined, 'JSON: {"autoResize":true,"blockImages":false}'),
 			f("thinkingBudgets", "Thinking budgets", "object", undefined, 'JSON: {"minimal":1000,"low":2000,"medium":4000,"high":8000}'),
-			f("markdown", "Markdown", "object", undefined, 'JSON: {"codeBlockIndent":"  "}'),
+			f("markdown", "Markdown", "object", undefined, 'JSON: {"codeBlockIndent":"  ","showLinkUrls":false}'),
 			f("warnings", "Warnings", "object", undefined, 'JSON: {"anthropicExtraUsage":false}'),
 			f("notices", "Transcript notices", "object", undefined, 'JSON: {"cacheMisses":false,"cacheWarming":false,"compactionCosts":false,"reasoningDrops":false}'),
 		],
