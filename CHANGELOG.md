@@ -7,6 +7,22 @@ New entries go under `## Unreleased`. The release workflow
 
 ## Unreleased
 
+- **Update to pi 1.12.0** (from 1.11.0), with `pi-coding-agent` and `pi-tui`
+  still pinned exactly.
+  - The host-integration patch is unchanged and still applies: no hunk was
+    dropped. The `sdk.js` hunks keep their −8/−5 line offsets and the
+    startup-hint block in `interactive-mode.js` its +2 offset.
+  - No code fixes were needed in CodePi.
+  - Settings schema is unchanged.
+  - Packaging: the allowlist is unchanged (`semver` moves to 7.8.6, which
+    fixes a moderate ReDoS, GHSA-rfgr-cjwv-66j6).
+  - Node requirement is unchanged (≥ 22.19.0).
+  - Behaviour from upstream worth knowing: after signing in to Radius, the
+    offer to configure its MCP server is reworded and, once accepted, shows
+    an "Added/Updated MCP server" status after the reload; expired Google AI
+    Ultra sign-ins now say "Please sign in again"; pi's own local `bash`
+    backend reports the timeout of an already-exited shell correctly (CodePi's
+    VS Code-terminal `bash` tool has its own timer and is unaffected).
 - **Update to pi 1.11.0** (from 1.10.0), with `pi-coding-agent` and `pi-tui`
   still pinned exactly.
   - The host-integration patch is unchanged and still applies: no hunk was
